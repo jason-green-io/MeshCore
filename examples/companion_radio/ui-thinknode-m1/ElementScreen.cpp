@@ -187,14 +187,29 @@ static const char* const CAP_L = "\xE2\x95\xA1";   // ╡  rule comes in from th
 static const char* const CAP_R = "\xE2\x95\x9E";   // ╞  rule goes out to the right
 static const int CAP_W = 8;                        // box-drawing glyphs are one column
 
-// Breathing room between the status cluster's own items (status icons, battery gauge,
-// clock) and at the panel's right edge. Half a column: they are otherwise drawn
-// column-adjacent, which runs the glyphs together into one unreadable smear.
-static const int CLUSTER_GAP = 4;
+// One column of ═ between adjacent islands, and after the last one, so the top row reads
+// as a single rule the islands are inset into rather than as content butted end to end.
+static const int RULE_RUN = 8;
+static const char* const RULE_H = "\xE2\x95\x90";   // ═
 
-// Battery level as a single Block-Elements glyph (▁..█): a one-char fuel gauge whose
-// right edge sits at `right`; returns its left x (the bolt's when charging).
-static int drawBattery(DisplayDriver& d, UITask* task, int right) {
+// Erase the rule under an island and bracket it with the caps; returns the x at which the
+// island's content starts (just inside the ╡).
+static int islandOpen(DisplayDriver& d, int x, int y, int content_w) {
+  d.setColor(DisplayDriver::DARK);
+  d.fillRect(x, y, CAP_W + content_w + CAP_W, 16);
+  d.setColor(DisplayDriver::GREEN);
+  d.setCursor(x, y);                     d.print(CAP_L);
+  d.setCursor(x + CAP_W + content_w, y); d.print(CAP_R);
+  return x + CAP_W;
+}
+
+static void ruleRun(DisplayDriver& d, int from, int to, int y) {
+  d.setColor(DisplayDriver::LIGHT);
+  for (int x = from; x < to; x += 8) { d.setCursor(x, y); d.print(RULE_H); }
+}
+
+// Battery level as a single Block-Elements glyph (▁..█): a one-char fuel gauge.
+static void batteryGlyph(UITask* task, char out[4]) {
   uint16_t mv = task->getBattMilliVolts();
   int pct = ((int)mv - BATT_MIN_MILLIVOLTS) * 100 / (BATT_MAX_MILLIVOLTS - BATT_MIN_MILLIVOLTS);
   if (pct < 0) pct = 0;
@@ -202,36 +217,26 @@ static int drawBattery(DisplayDriver& d, UITask* task, int right) {
   int level = (pct * 8 + 50) / 100;
   if (level < 1) level = 1;
   if (level > 8) level = 8;
-  const int y = frameTop();
-  char blk[4] = { (char)0xE2, (char)0x96, (char)(0x80 + level), 0 };
-  int w = d.getTextWidth(blk);
-  int left = right - w;
-  d.setColor(DisplayDriver::GREEN);
-  d.setCursor(left, y);
-  d.print(blk);
-  if (board.isExternalPowered()) {               // charging: ⚡ left of the gauge
-    const char* bolt = "\xE2\x9A\xA1";            // U+26A1
-    int bw = d.getTextWidth(bolt);
-    d.setColor(DisplayDriver::GREEN);
-    d.setCursor(left - bw, y);
-    d.print(bolt);
-    left -= bw;
-  }
-  return left;
+  out[0] = (char)0xE2; out[1] = (char)0x96; out[2] = (char)(0x80 + level); out[3] = 0;
 }
 
+// The top rule's right-hand side: ═╡🔧📱📍⚡▂╞═╡12:34╞═
+// Status indicators and the clock are two separate islands wearing the same ╡ ╞ chrome as
+// the page title, with a column of rule between them and one after the clock. Within an
+// island the glyphs are packed column-adjacent -- the bracket is what separates a group,
+// so padding inside one only makes the group read as two.
+// Returns the left edge of the leftmost island, i.e. where the caller's rule + title must
+// stop.
 int statusCluster(DisplayDriver& d, UITask* task, NodePrefs* prefs) {
   d.setTextSize(1);
   const int ty = frameTop();
-  const int anchor = d.width() - CLUSTER_GAP;    // clock right edge, inset from the panel edge
+
   char clk[12];
   uiFormatClock(prefs, task->currentEpoch(), clk, sizeof(clk));
-  int cw = d.getTextWidth(clk);
-  d.setColor(DisplayDriver::LIGHT);
-  d.drawTextRightAlign(anchor, ty, clk);
-  int x = drawBattery(d, task, anchor - cw - CLUSTER_GAP);   // left edge of battery (or bolt)
+  const int cw = d.getTextWidth(clk);
 
-  const char* icons[4]; DisplayDriver::Color col[4]; int ni = 0;
+  // Status indicators, left to right, battery gauge last (the charging bolt precedes it).
+  const char* icons[6]; DisplayDriver::Color col[6]; int ni = 0;
   if (task->isCLIRescue()) {                      // rescue: companion link suspended
     icons[ni] = "\xF0\x9F\x94\xA7"; col[ni] = DisplayDriver::RED; ni++;   // 🔧
   } else {
@@ -242,20 +247,35 @@ int statusCluster(DisplayDriver& d, UITask* task, NodePrefs* prefs) {
 #ifdef PIN_BUZZER
   if (task->isBuzzerQuiet())      { icons[ni] = "\xF0\x9F\x94\x87"; col[ni] = DisplayDriver::RED;  ni++; }  // 🔇
 #endif
-  for (int i = ni - 1; i >= 0; i--) {            // right-to-left, one gap before each
-    x -= CLUSTER_GAP + d.getTextWidth(icons[i]);
+  if (board.isExternalPowered())  { icons[ni] = "\xE2\x9A\xA1"; col[ni] = DisplayDriver::GREEN; ni++; }     // ⚡
+  char blk[4];
+  batteryGlyph(task, blk);
+  icons[ni] = blk; col[ni] = DisplayDriver::GREEN; ni++;
+
+  int iw = 0;
+  for (int i = 0; i < ni; i++) iw += d.getTextWidth(icons[i]);
+
+  // Lay out right-to-left from the panel edge, then draw.
+  const int clock_right = d.width() - RULE_RUN;
+  const int clock_left  = clock_right - (CAP_W + cw + CAP_W);
+  const int stat_right  = clock_left - RULE_RUN;
+  const int stat_left   = stat_right - (CAP_W + iw + CAP_W);
+
+  int x = islandOpen(d, stat_left, ty, iw);
+  for (int i = 0; i < ni; i++) {                  // packed: no padding inside the bracket
     d.setColor(col[i]);
     d.setCursor(x, ty);
     d.print(icons[i]);
+    x += d.getTextWidth(icons[i]);
   }
-  // Bookend the cluster the same way the title is bookended, so the top rule terminates
-  // into it rather than just stopping. Only a left cap: the cluster runs to the panel
-  // edge, so there is no rule on its right for a ╞ to join.
-  x -= CAP_W;
-  d.setColor(DisplayDriver::GREEN);
+  x = islandOpen(d, clock_left, ty, cw);
+  d.setColor(DisplayDriver::LIGHT);
   d.setCursor(x, ty);
-  d.print(CAP_L);
-  return x;                                       // left edge of cap + cluster
+  d.print(clk);
+
+  ruleRun(d, stat_right, clock_left, ty);         // ═ between the two islands
+  ruleRun(d, clock_right, d.width(), ty);         // ═ from the clock to the panel edge
+  return stat_left;
 }
 
 // Truncate a UTF-8 title to <= maxw px, appending an ellipsis if it doesn't fit.
@@ -299,7 +319,7 @@ static void ruleImpl(DisplayDriver& d, int y, const char* title, int max_right,
 }
 
 void rule(DisplayDriver& d, int y, const char* title, int max_right) {
-  ruleImpl(d, y, title, max_right, "\xE2\x95\x90", CAP_L, CAP_R);   // ═ ╡ ╞
+  ruleImpl(d, y, title, max_right, RULE_H, CAP_L, CAP_R);   // ═ ╡ ╞
 }
 
 void ruleThin(DisplayDriver& d, int y, const char* title, int max_right) {
