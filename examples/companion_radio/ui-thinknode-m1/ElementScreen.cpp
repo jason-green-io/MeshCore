@@ -180,11 +180,17 @@ int contentBottom() { return frameBottom(); }                 // 180
 
 // The window chrome's bookend caps: every island sitting IN a double rule (the page
 // title, the status cluster, the page-icon strip) is bracketed by these, so the rule
-// reads as one continuous line that the island is inset into. One blank column of
-// breathing room goes between a cap and its content, hence CAP_W * 2 per side.
+// reads as one continuous line that the island is inset into. Caps sit flush against
+// their content -- the glyphs already carry their own side bearing, and a blank column
+// on top of that reads as a gap in the chrome rather than a bracket.
 static const char* const CAP_L = "\xE2\x95\xA1";   // ╡  rule comes in from the left
 static const char* const CAP_R = "\xE2\x95\x9E";   // ╞  rule goes out to the right
 static const int CAP_W = 8;                        // box-drawing glyphs are one column
+
+// Breathing room between the status cluster's own items (status icons, battery gauge,
+// clock) and at the panel's right edge. Half a column: they are otherwise drawn
+// column-adjacent, which runs the glyphs together into one unreadable smear.
+static const int CLUSTER_GAP = 4;
 
 // Battery level as a single Block-Elements glyph (▁..█): a one-char fuel gauge whose
 // right edge sits at `right`; returns its left x (the bolt's when charging).
@@ -217,13 +223,13 @@ static int drawBattery(DisplayDriver& d, UITask* task, int right) {
 int statusCluster(DisplayDriver& d, UITask* task, NodePrefs* prefs) {
   d.setTextSize(1);
   const int ty = frameTop();
-  const int anchor = d.width();                  // clock right edge = panel edge
+  const int anchor = d.width() - CLUSTER_GAP;    // clock right edge, inset from the panel edge
   char clk[12];
   uiFormatClock(prefs, task->currentEpoch(), clk, sizeof(clk));
   int cw = d.getTextWidth(clk);
   d.setColor(DisplayDriver::LIGHT);
   d.drawTextRightAlign(anchor, ty, clk);
-  int x = drawBattery(d, task, anchor - cw);     // left edge of battery (or bolt)
+  int x = drawBattery(d, task, anchor - cw - CLUSTER_GAP);   // left edge of battery (or bolt)
 
   const char* icons[4]; DisplayDriver::Color col[4]; int ni = 0;
   if (task->isCLIRescue()) {                      // rescue: companion link suspended
@@ -236,16 +242,16 @@ int statusCluster(DisplayDriver& d, UITask* task, NodePrefs* prefs) {
 #ifdef PIN_BUZZER
   if (task->isBuzzerQuiet())      { icons[ni] = "\xF0\x9F\x94\x87"; col[ni] = DisplayDriver::RED;  ni++; }  // 🔇
 #endif
-  for (int i = ni - 1; i >= 0; i--) {            // right-to-left, column-adjacent
-    x -= d.getTextWidth(icons[i]);
+  for (int i = ni - 1; i >= 0; i--) {            // right-to-left, one gap before each
+    x -= CLUSTER_GAP + d.getTextWidth(icons[i]);
     d.setColor(col[i]);
     d.setCursor(x, ty);
     d.print(icons[i]);
   }
   // Bookend the cluster the same way the title is bookended, so the top rule terminates
-  // into it rather than just stopping. Only a left cap: the cluster is flush to the panel
+  // into it rather than just stopping. Only a left cap: the cluster runs to the panel
   // edge, so there is no rule on its right for a ╞ to join.
-  x -= CAP_W * 2;
+  x -= CAP_W;
   d.setColor(DisplayDriver::GREEN);
   d.setCursor(x, ty);
   d.print(CAP_L);
@@ -278,18 +284,18 @@ static void ruleImpl(DisplayDriver& d, int y, const char* title, int max_right,
   for (int x = 0; x < max_right; x += 8) { d.setCursor(x, y); d.print(horiz); }
   if (!title || !title[0]) return;
   const int segx = 8;                            // 1-column lead-in (tight)
-  int avail = max_right - segx - 32;             // cap + space + title + space + cap
+  int avail = max_right - segx - CAP_W * 2;      // cap + title + cap, caps flush
   if (avail < 8) return;
   char t[48];
   fitTitle(d, title, avail, t, sizeof(t));
   int tw = d.getTextWidth(t);
-  int seg = tw + 32;
+  int seg = tw + CAP_W * 2;
   d.setColor(DisplayDriver::DARK);
   d.fillRect(segx, y, seg, 16);                  // erase the rule under the title
   d.setColor(DisplayDriver::GREEN);
-  d.setCursor(segx, y);                d.print(lcap);
-  d.setCursor(segx + 16, y);           d.print(t);      // UTF-8 (Unifont) title
-  d.setCursor(segx + 16 + tw + 8, y);  d.print(rcap);
+  d.setCursor(segx, y);                  d.print(lcap);
+  d.setCursor(segx + CAP_W, y);          d.print(t);      // UTF-8 (Unifont) title
+  d.setCursor(segx + CAP_W + tw, y);     d.print(rcap);
 }
 
 void rule(DisplayDriver& d, int y, const char* title, int max_right) {
@@ -311,10 +317,10 @@ void bottomBar(DisplayDriver& d, int cur_page, int page_count) {
   int total = 0;
   for (int i = 0; i < n; i++) total += d.getTextWidth(PAGE_ICONS[i]);
 
-  // Same bookended-island chrome as the page title: ═╡ 🏠✉📡… ╞═. Both caps this time,
+  // Same bookended-island chrome as the page title: ═╡🏠✉📡…╞═. Both caps this time,
   // since the strip is centred with rule on either side. If the icons are so wide the
   // caps wouldn't fit, drop them rather than clip the strip.
-  const int seg = total + CAP_W * 4;             // cap + gap + icons + gap + cap
+  const int seg = total + CAP_W * 2;             // cap + icons + cap
   const bool caps = seg <= d.width();
   int x = ((d.width() - (caps ? seg : total)) / 2) & ~(GRID_COL - 1);
   if (x < 0) x = 0;
@@ -322,9 +328,9 @@ void bottomBar(DisplayDriver& d, int cur_page, int page_count) {
   d.fillRect(x, y, caps ? seg : total, 16);
   if (caps) {
     d.setColor(DisplayDriver::GREEN);
-    d.setCursor(x, y);                         d.print(CAP_L);
-    d.setCursor(x + CAP_W * 2 + total + CAP_W, y); d.print(CAP_R);
-    x += CAP_W * 2;
+    d.setCursor(x, y);                     d.print(CAP_L);
+    d.setCursor(x + CAP_W + total, y);     d.print(CAP_R);
+    x += CAP_W;
   }
   for (int i = 0; i < n; i++) {
     const char* g = PAGE_ICONS[i];
