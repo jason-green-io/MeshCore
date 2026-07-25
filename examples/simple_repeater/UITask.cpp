@@ -1,6 +1,9 @@
 #include "UITask.h"
 #include <Arduino.h>
 #include <helpers/CommonCLI.h>
+#ifdef UI_SHOW_BATTERY
+  #include <target.h>   // for board.getBattMilliVolts() / isExternalPowered()
+#endif
 
 #ifndef USER_BTN_PRESSED
 #define USER_BTN_PRESSED LOW
@@ -89,6 +92,27 @@ void UITask::renderCurrScreen() {
     _display->setCursor(0, 30);
     sprintf(tmp, "BW: %03.2f CR: %d", _node_prefs->bw, _node_prefs->cr);
     _display->print(tmp);
+
+#ifdef UI_SHOW_BATTERY
+    // battery voltage / charge state (needs a display at least 48px tall)
+    uint16_t mv = board.getBattMilliVolts();
+    const char* state = "";
+  #ifdef BAT_NOT_CHARGING
+    static bool chg_pin_init = false;
+    if (!chg_pin_init) {
+      pinMode(BAT_NOT_CHARGING, INPUT_PULLUP);  // ~CHG is open-drain
+      chg_pin_init = true;
+    }
+    if (digitalRead(BAT_NOT_CHARGING) == LOW) {
+      state = " CHG";
+    } else if (board.isExternalPowered()) {
+      state = " FULL";
+    }
+  #endif
+    _display->setCursor(0, 40);
+    sprintf(tmp, "BATT: %d.%02dV%s", mv / 1000, (mv % 1000) / 10, state);
+    _display->print(tmp);
+#endif
   }
 }
 

@@ -109,6 +109,20 @@ class HomeScreen : public UIScreen {
   AdvertPath recent[UI_RECENT_LIST_SIZE];
 
 
+  // -1 = unknown (no charge status pin), 0 = not charging, 1 = charging
+  int getChargeState() {
+#ifdef BAT_NOT_CHARGING
+    static bool chg_pin_init = false;
+    if (!chg_pin_init) {
+      pinMode(BAT_NOT_CHARGING, INPUT_PULLUP);  // ~CHG is open-drain
+      chg_pin_init = true;
+    }
+    return digitalRead(BAT_NOT_CHARGING) == LOW ? 1 : 0;
+#else
+    return -1;
+#endif
+  }
+
   void renderBatteryIndicator(DisplayDriver& display, uint16_t batteryMilliVolts) {
     // Convert millivolts to percentage
 #ifndef BATT_MIN_MILLIVOLTS
@@ -140,11 +154,21 @@ class HomeScreen : public UIScreen {
     int fillWidth = (batteryPercentage * (iconWidth - 4)) / 100;
     display.fillRect(iconX + 2, iconY + 2, fillWidth, iconHeight - 4);
 
+    int auxX = iconX - 9;   // aux icons stack leftwards from the battery icon
+
+#ifdef UI_SHOW_BATTERY
+    // lightning bolt while the charger is actively charging
+    if (getChargeState() == 1) {
+      display.drawXbm(auxX, iconY + 1, charging_icon, 8, 8);
+      auxX -= 9;
+    }
+#endif
+
     // show muted icon if buzzer is muted
 #ifdef PIN_BUZZER
     if (_task->isBuzzerQuiet()) {
       display.setColor(DisplayDriver::RED);
-      display.drawXbm(iconX - 9, iconY + 1, muted_icon, 8, 8);
+      display.drawXbm(auxX, iconY + 1, muted_icon, 8, 8);
     }
 #endif
   }
@@ -234,6 +258,23 @@ public:
         sprintf(tmp, "Pin:%d", the_mesh.getBLEPin());
         display.drawTextCentered(display.width() / 2, 43, tmp);
       }
+
+#if defined(UI_SHOW_BATTERY) && !defined(WIFI_SSID)  // WiFi boards show the IP address on this line
+      {
+        uint16_t mv = _task->getBattMilliVolts();
+        int cs = getChargeState();
+        const char* state = "";
+        if (cs == 1) {
+          state = " charging";
+        } else if (cs == 0 && board.isExternalPowered()) {
+          state = " charged";
+        }
+        display.setColor(DisplayDriver::GREEN);
+        display.setTextSize(1);
+        sprintf(tmp, "%d.%02dV%s", mv / 1000, (mv % 1000) / 10, state);
+        display.drawTextCentered(display.width() / 2, 54, tmp);
+      }
+#endif
     } else if (_page == HomePage::RECENT) {
       the_mesh.getRecentlyHeard(recent, UI_RECENT_LIST_SIZE);
       display.setColor(DisplayDriver::GREEN);
