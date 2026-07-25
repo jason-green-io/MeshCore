@@ -537,10 +537,61 @@ int MyMesh::getRecentlyHeard(AdvertPath dest[], int max_num) {
   return max_num;
 }
 
+// Byte offset, within the raw payload, of the ORIGIN's identity for a given payload type,
+// or -1 when the type carries none. A MeshCore node hash IS the leading byte(s) of its pub
+// key, so the bytes at this offset are that node's hash whether the field on the wire is a
+// full key or just a hash. This names who COMPOSED the packet -- only a zero-hop route makes
+// that also the node that emitted the RF (see logRx).
+//
+// Deliberately absent: GRP_TXT/GRP_DATA (payload[0] is the CHANNEL hash -- it names a shared
+// key, not a station), ACK (a bare 4-byte CRC), TRACE (identity lives in the route list, not
+// a fixed field -- handled separately) and RAW_CUSTOM (app-defined bytes).
+static int originKeyOffset(uint8_t ptype, const uint8_t* payload, int payload_len) {
+  switch (ptype) {
+    case PAYLOAD_TYPE_ADVERT:      // pub key (32) + timestamp (4) + signature + app data
+      return payload_len >= PUB_KEY_SIZE ? 0 : -1;
+    case PAYLOAD_TYPE_ANON_REQ:    // dest hash (1) + sender pub key (32) + MAC + enc data
+      return payload_len >= 1 + PUB_KEY_SIZE ? 1 : -1;
+    case PAYLOAD_TYPE_TXT_MSG:     // dest hash (1) + src hash (1) + MAC + enc data
+    case PAYLOAD_TYPE_REQ:
+    case PAYLOAD_TYPE_RESPONSE:
+    case PAYLOAD_TYPE_PATH:
+      return payload_len >= 2 ? 1 : -1;
+    case PAYLOAD_TYPE_CONTROL:     // only DISCOVER_RESP names its sender: type|node (1) +
+                                   // inbound snr (1) + tag (4) + pub key (8 or 32)
+      return (payload_len >= 6 + 8 && (payload[0] & 0xF0) == 0x90) ? 6 : -1;
+    case PAYLOAD_TYPE_MULTIPART:   // remaining|inner-type (1) + the inner packet's payload
+      if (payload_len >= 2) {
+        int off = originKeyOffset(payload[0] & 0x0F, &payload[1], payload_len - 1);
+        if (off >= 0) return off + 1;
+      }
+      return -1;
+    default:
+      return -1;
+  }
+}
+
 // Per-packet RX log. logRx() is the Dispatcher hook fired for every received packet (just
-// before it is decoded), so only the raw payload is available: the sender identity byte
-// is read straight off the wire layout per payload type (a MeshCore hash IS the first
-// byte of the pub key, so src hash == key[0]).
+// before it is decoded), so only the raw frame is available and every field below is read
+// straight off the wire.
+//
+// The interesting field is the EMITTER: not who wrote the packet, but which radio put this
+// copy on the air for us to hear. It is recorded ONLY where the routing rules leave a single
+// possible transmitter -- never inferred, never a best guess:
+//
+//   * FLOOD -- every relay appends its own hash to the path before retransmitting
+//     (Mesh::routeRecvPacket), so the final path entry IS the transmitter.
+//   * FLOOD with an empty path -- nothing relayed it, so the origin identity in the payload
+//     is also the emitter (and for ADVERT, signature-bound to that key).
+//   * TRACE -- direct, but its route list stays in the payload while path[] collects
+//     per-hop SNRs, so the entry before the current hop is the transmitter.
+//   * DIRECT -- the path is a forward route consumed from the front, each hop stripping
+//     itself off (Mesh::removeSelfFromPath). The emitter is never recorded, and once the
+//     path empties, a relayed packet is indistinguishable on the wire from a zero-hop send.
+//     Left unattributed, except for the two types that can only ever BE zero-hop.
+//
+// Same rule for the hop count: a flood path records how far a copy has come, a direct path
+// records how far it has left to go, so 'hops travelled' exists for flood packets only.
 void MyMesh::logRx(mesh::Packet* packet, int len, float score) {
   uint8_t idx = (rx_log_count == 0) ? 0 : (uint8_t)((rx_log_head + 1) % RX_LOG_SIZE);
   rx_log_head = idx;
@@ -552,34 +603,70 @@ void MyMesh::logRx(mesh::Packet* packet, int len, float score) {
   e.snr   = (int8_t)lroundf(packet->getSNR());
   e.hops  = packet->getPathHashCount();
   e.flood = packet->isRouteFlood() ? 1 : 0;
-  switch (e.ptype) {
-    case PAYLOAD_TYPE_ADVERT:      // payload = sender pub key (32) + ...
-    case PAYLOAD_TYPE_GRP_TXT:     // payload = channel hash (1) + ...
-    case PAYLOAD_TYPE_GRP_DATA:
-      e.key0 = (packet->payload_len >= 1) ? packet->payload[0] : -1;
-      break;
-    case PAYLOAD_TYPE_TXT_MSG:     // payload = dest hash (1) + src hash (1) + ...
-    case PAYLOAD_TYPE_REQ:
-    case PAYLOAD_TYPE_RESPONSE:
-    case PAYLOAD_TYPE_PATH:
-    case PAYLOAD_TYPE_ANON_REQ:    // payload = dest hash (1) + sender pub key (32) + ...
-      e.key0 = (packet->payload_len >= 2) ? packet->payload[1] : -1;
-      break;
-    default:                       // ACK/TRACE/CONTROL/...: no sender identity on the wire
-      e.key0 = -1;
-      break;
+  e.hops_valid = e.flood;      // TRACE overrides below; direct routes leave it 0
+  e.emit_len = 0;
+  e.emit_src = RX_EMIT_NONE;
+
+  // A 'share' is somebody ELSE's stored advert replayed zero-hop by an app
+  // (BaseChatMesh::shareContactZeroHop) with transport codes {0,0} -- "send this nowhere".
+  // The key inside says nothing about the radio that emitted it, so refuse to attribute it.
+  bool is_share = packet->hasTransportCodes()
+                  && packet->transport_codes[0] == 0 && packet->transport_codes[1] == 0;
+
+  if (e.ptype == PAYLOAD_TYPE_TRACE) {
+    // payload = tag (4) + auth (4) + flags (1) + the route's hash list, entry size
+    // 1 << (flags & 3). path_len counts the SNRs appended so far == hops already taken,
+    // so entry [path_len - 1] is the node that just forwarded it to us.
+    // (path[] here is a per-hop SNR log, one byte per forwarder, so unlike a direct route
+    //  it does record the distance covered.)
+    e.hops = (packet->path_len < 64) ? (uint8_t)packet->path_len : 63;
+    e.hops_valid = 1;
+    if (packet->payload_len >= 9 && packet->path_len > 0) {
+      uint8_t esz = 1 << (packet->payload[8] & 0x03);
+      int off = 9 + (int)(packet->path_len - 1) * esz;
+      if (off + esz <= packet->payload_len) {
+        e.emit_len = (esz < sizeof(e.emit)) ? esz : (uint8_t)sizeof(e.emit);  // leading bytes = a valid prefix
+        memcpy(e.emit, &packet->payload[off], e.emit_len);
+        e.emit_src = RX_EMIT_TRACE_HOP;
+      }
+    }
+  } else if (e.flood && e.hops > 0) {
+    uint8_t hsz = packet->getPathHashSize();                        // 1..4 bytes per hop
+    int off = (int)(e.hops - 1) * hsz;                              // start of the last hash
+    e.emit_len = (hsz < sizeof(e.emit)) ? hsz : (uint8_t)sizeof(e.emit);
+    memcpy(e.emit, &packet->path[off], e.emit_len);
+    e.emit_src = RX_EMIT_RELAY;
+  } else if (e.flood && e.hops == 0 && !is_share) {
+    // nothing relayed it: this is the originator's own transmission. Take the network's hash
+    // size worth of key so it prints like a relay hash (a 0-hop flood path still carries the
+    // size bits).
+    int off = originKeyOffset(e.ptype, packet->payload, packet->payload_len);
+    if (off >= 0) {
+      uint8_t hsz = packet->getPathHashSize();
+      e.emit_len = (hsz < sizeof(e.emit)) ? hsz : (uint8_t)sizeof(e.emit);
+      memcpy(e.emit, &packet->payload[off], e.emit_len);
+      e.emit_src = (e.ptype == PAYLOAD_TYPE_ADVERT) ? RX_EMIT_ORIGIN_SIGNED : RX_EMIT_ORIGIN;
+    }
+  } else if (!e.flood && e.hops == 0 && !is_share
+             && (e.ptype == PAYLOAD_TYPE_ADVERT || e.ptype == PAYLOAD_TYPE_CONTROL)) {
+    // Direct with an empty path. For most types that is ambiguous -- a fully consumed route
+    // looks exactly like a zero-hop send -- so the origin key in the payload is NOT evidence
+    // of who transmitted, and those rows stay unattributed. These two are exceptions by
+    // construction, not by inference:
+    //   ADVERT  -- nothing sends an advert down a direct route (only sendZeroHop/sendFlood),
+    //              so an empty path means it came off its signer's own antenna. This is the
+    //              same rule repeaters use to build their neighbour tables.
+    //   CONTROL -- the core only ever delivers zero-hop control packets (Mesh::onRecvPacket),
+    //              and DISCOVER_RESP carries the responder's own key.
+    int off = originKeyOffset(e.ptype, packet->payload, packet->payload_len);
+    if (off >= 0) {
+      e.emit_len = 1;                // direct: path_len is 0, so no hash size is encoded
+      memcpy(e.emit, &packet->payload[off], e.emit_len);
+      e.emit_src = (e.ptype == PAYLOAD_TYPE_ADVERT) ? RX_EMIT_ORIGIN_SIGNED : RX_EMIT_ORIGIN;
+    }
   }
-  // Trailing path bytes: flood packets accumulate one hash per repeater, so the
-  // last byte is the node whose transmission we actually heard. TRACE re-uses the
-  // path field for per-hop SNRs (see Mesh.cpp), so it carries no relay hashes.
-  e.via_len = 0;
-  e.hop_bytes = packet->getPathHashSize();     // 1..4; the last hop occupies the last hop_bytes of via[]
-  if (e.ptype != PAYLOAD_TYPE_TRACE) {
-    int pb = packet->getPathByteLen();
-    int n = pb < (int)sizeof(e.via) ? pb : (int)sizeof(e.via);
-    for (int i = 0; i < n; i++) e.via[i] = packet->path[pb - n + i];
-    e.via_len = n;
-  }
+  // (direct with hops > 0: path[0] is the NEXT hop, not the emitter -- that one popped itself)
+
   if (_ui) _ui->onPacketRx(e.ptype);   // RX activity tick (status LED flash + optional tone)
 }
 

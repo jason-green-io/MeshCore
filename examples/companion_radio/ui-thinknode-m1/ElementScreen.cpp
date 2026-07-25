@@ -158,8 +158,7 @@ static const char* const PAGE_ICONS[] = {
   "\xF0\x9F\x93\xA1",   // PAGE_MESH       📡 antenna
   "\xF0\x9F\x93\xA5",   // PAGE_RXLOG      📥 inbox (RX)
   "\xF0\x9F\x93\xBB",   // PAGE_RADIO      📻 radio
-  "\xF0\x9F\x93\x8D",   // PAGE_GPS        📍 pin
-  "\xF0\x9F\xA7\xAD",   // PAGE_NAV        🧭 compass
+  "\xF0\x9F\xA7\xAD",   // PAGE_NAV        🧭 compass (navigation + GPS fix)
   "\xE2\x92\xB7",       // PAGE_BLUETOOTH  Ⓑ circled-B
   "\xF0\x9F\x94\x94",   // PAGE_BUZZ       🔔 bell
   "\xF0\x9F\x95\x90",   // PAGE_TIME       🕐 clock
@@ -178,6 +177,14 @@ int frameTop()      { return VPAD; }                          // row 0
 int frameBottom()   { return VPAD + USABLE_BOTTOM - DOTS_H; }  // row 11 (180)
 int contentTop()    { return frameTop() + 16; }               // row 1 (20)
 int contentBottom() { return frameBottom(); }                 // 180
+
+// The window chrome's bookend caps: every island sitting IN a double rule (the page
+// title, the status cluster, the page-icon strip) is bracketed by these, so the rule
+// reads as one continuous line that the island is inset into. One blank column of
+// breathing room goes between a cap and its content, hence CAP_W * 2 per side.
+static const char* const CAP_L = "\xE2\x95\xA1";   // ╡  rule comes in from the left
+static const char* const CAP_R = "\xE2\x95\x9E";   // ╞  rule goes out to the right
+static const int CAP_W = 8;                        // box-drawing glyphs are one column
 
 // Battery level as a single Block-Elements glyph (▁..█): a one-char fuel gauge whose
 // right edge sits at `right`; returns its left x (the bolt's when charging).
@@ -235,7 +242,14 @@ int statusCluster(DisplayDriver& d, UITask* task, NodePrefs* prefs) {
     d.setCursor(x, ty);
     d.print(icons[i]);
   }
-  return x;                                       // left edge of the whole cluster
+  // Bookend the cluster the same way the title is bookended, so the top rule terminates
+  // into it rather than just stopping. Only a left cap: the cluster is flush to the panel
+  // edge, so there is no rule on its right for a ╞ to join.
+  x -= CAP_W * 2;
+  d.setColor(DisplayDriver::GREEN);
+  d.setCursor(x, ty);
+  d.print(CAP_L);
+  return x;                                       // left edge of cap + cluster
 }
 
 // Truncate a UTF-8 title to <= maxw px, appending an ellipsis if it doesn't fit.
@@ -279,7 +293,7 @@ static void ruleImpl(DisplayDriver& d, int y, const char* title, int max_right,
 }
 
 void rule(DisplayDriver& d, int y, const char* title, int max_right) {
-  ruleImpl(d, y, title, max_right, "\xE2\x95\x90", "\xE2\x95\xA1", "\xE2\x95\x9E");   // ═ ╡ ╞
+  ruleImpl(d, y, title, max_right, "\xE2\x95\x90", CAP_L, CAP_R);   // ═ ╡ ╞
 }
 
 void ruleThin(DisplayDriver& d, int y, const char* title, int max_right) {
@@ -296,10 +310,22 @@ void bottomBar(DisplayDriver& d, int cur_page, int page_count) {
   d.setTextSize(1);
   int total = 0;
   for (int i = 0; i < n; i++) total += d.getTextWidth(PAGE_ICONS[i]);
-  int x = ((d.width() - total) / 2) & ~(GRID_COL - 1);
+
+  // Same bookended-island chrome as the page title: ═╡ 🏠✉📡… ╞═. Both caps this time,
+  // since the strip is centred with rule on either side. If the icons are so wide the
+  // caps wouldn't fit, drop them rather than clip the strip.
+  const int seg = total + CAP_W * 4;             // cap + gap + icons + gap + cap
+  const bool caps = seg <= d.width();
+  int x = ((d.width() - (caps ? seg : total)) / 2) & ~(GRID_COL - 1);
   if (x < 0) x = 0;
-  d.setColor(DisplayDriver::DARK);               // clear the ═ behind the icon strip
-  d.fillRect(x, y, total, 16);
+  d.setColor(DisplayDriver::DARK);               // clear the ═ behind the whole island
+  d.fillRect(x, y, caps ? seg : total, 16);
+  if (caps) {
+    d.setColor(DisplayDriver::GREEN);
+    d.setCursor(x, y);                         d.print(CAP_L);
+    d.setCursor(x + CAP_W * 2 + total + CAP_W, y); d.print(CAP_R);
+    x += CAP_W * 2;
+  }
   for (int i = 0; i < n; i++) {
     const char* g = PAGE_ICONS[i];
     int gw = d.getTextWidth(g);

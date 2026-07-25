@@ -16,14 +16,14 @@ built-in **GNU Unifont** subset (real Unicode, not a `█` fallback) — hence t
   </tr>
   <tr>
     <td align="center"><img src="img/_meshcore_radio.png" width="160"><br><sub>Radio</sub></td>
-    <td align="center"><img src="img/_meshcore_gps.png" width="160"><br><sub>GPS</sub></td>
     <td align="center"><img src="img/_meshcore_nav.png" width="160"><br><sub>Nav</sub></td>
     <td align="center"><img src="img/_meshcore_bluetooth.png" width="160"><br><sub>Bluetooth</sub></td>
+    <td align="center"><img src="img/_meshcore_buzzer.png" width="160"><br><sub>Buzz</sub></td>
   </tr>
   <tr>
-    <td align="center"><img src="img/_meshcore_buzzer.png" width="160"><br><sub>Buzz</sub></td>
     <td align="center"><img src="img/_meshcore_time.png" width="160"><br><sub>Time</sub></td>
     <td align="center"><img src="img/_meshcore_pwr.png" width="160"><br><sub>Power</sub></td>
+    <td></td>
     <td></td>
   </tr>
 </table>
@@ -67,7 +67,7 @@ enters CLI rescue (serial console — see Screenshots).
 
 ## Pages
 
-A bottom **page-icon bar** (🏠 ✉ 📡 📥 📻 📍 🧭 Ⓑ 🔔 🕐 ⏻) shows the fixed order with the
+A bottom **page-icon bar** (🏠 ✉ 📡 📥 📻 🧭 Ⓑ 🔔 🕐 ⏻) shows the fixed order with the
 current page reverse-video; tall pages get a glyph scrollbar (│ track, █ thumb).
 
 1. **Home** — node name (**activate → QR of your key**: a `meshcore://contact/add?…` code
@@ -77,27 +77,38 @@ current page reverse-video; tall pages get a glyph scrollbar (│ track, █ thu
 3. **Mesh** — `Send Advert`; **`Auto advert`** on/off, **`Every`** interval (5m…12h), and
    **`Share loc`** (location in adverts); then `Contacts`, `Sent F/D`, `Recv F/D`, `Airtime`, `Queue`.
 4. **RX Log** — live per-packet log (newest first) in fixed columns: 2-char type
-   (`AD/MS/CH/AK/PA/TR/RQ/RS/AR/GD/CT/MP/RW`), `-rssi/+snr`, the **last hop** (the path-hash of
-   the node you actually heard — the full `getPathHashSize()` bytes, right-justified and padded
-   to 3 bytes so the hop column stays aligned). Only **flood** packets carry the transmitter
-   (each relay appends its hash); a 0-hop flood shows the origin's key/channel byte. **Direct**-
-   routed packets don't record the transmitter (their path is a forward route), so they show `--`,
-   as do types with no identity. Then hop count (`2`) and right-aligned age.
+   (`AD/MS/CH/AK/PA/TR/RQ/RS/AR/GD/CT/MP/RW`), `-rssi/+snr`, then the **emitter** — the node
+   whose antenna the copy came off, which is not always the node that composed the packet.
+   It's the network's `getPathHashSize()` bytes of hash, right-justified and padded to 3 bytes
+   so the hop column stays aligned. It is only ever shown where the routing rules leave exactly
+   one possible transmitter — a relay's hash appended to a flood path, a `TR` route entry, or
+   the origin itself on a packet nothing could have relayed (a 0-hop flood, or an `AD`/`CT`,
+   which are only ever sent zero-hop; an advert's key is signature-bound, so that one is proof).
+
+   Then **hops travelled**. A flood path grows by one hash per relay so it records the distance
+   covered; a direct path is a forward route that *shrinks* as it goes, recording only the hops
+   still to come — so this is a flood-only figure. Finally the right-aligned age.
+
+   `--` in either column means the frame doesn't carry it, and the log won't guess: **any**
+   direct-routed packet (each hop strips itself off the path, so a fully consumed route is
+   indistinguishable from a zero-hop send), a bare `AK`, a channel message (`CH`/`GD` carry a
+   *channel* hash, which names a shared key rather than a station), a 0-hop `TR` or discovery
+   request, or an advert replayed by an app's "share contact".
 5. **Radio** — `Off-grid` (client-repeat) toggle + read-only `Off grid freq` (433/869/918,
    band-locked to the node's operating band — the RF front-end is tuned for one band and
    can't be probed, so an off-band preset is never offered); read-only `Freq`/`BW`/`SF`/`CR`/`TX`
    (set via the app) + live `Noise`/`RSSI`/`SNR`.
-6. **GPS** — read-only last-good-fix `Fix`/`Last`/`Sats`/`Pos`/`Alt` (the M1's physical switch
-   controls the receiver; the 📍 status icon reflects it).
-7. **Nav** — `Target` (cycles located favourite contacts), `Dist`, `Brg`, `Speed`, `ETA`, plus a
-   glyph compass: **heading-up while moving** (rose rotates to GPS course; centre arrow points the
-   way to turn), **north-up when stopped** (the M1 has no magnetometer). `?`/`--` without a fix or
-   waypoint.
-8. **Bluetooth** — `Bluetooth` toggle, `App` (connected?), `Pin`.
-9. **Buzz** — `Buzzer` master toggle; `Beep On` **Msgs** (CTU/Beep/Morse) *or* **Pkts** (per-type
+6. **Nav** — navigation and GPS on one page. `Target` (cycles located favourite contacts) shows
+   an **arrow pointing the way to go**: **heading-up while moving** (rotated by GPS course, so it
+   is the direction to *turn*), **north-up when stopped** (the M1 has no magnetometer — hold the
+   device like a map). Then `Dist`, `Brg`, `Speed`, `ETA`, and the read-only last-good-fix rows
+   `Fix`/`Last`/`Sats`/`Pos`/`Alt` (the M1's physical switch controls the receiver; the 📍 status
+   icon reflects it). `--` without a fix or waypoint.
+7. **Bluetooth** — `Bluetooth` toggle, `App` (connected?), `Pin`.
+8. **Buzz** — `Buzzer` master toggle; `Beep On` **Msgs** (CTU/Beep/Morse) *or* **Pkts** (per-type
    chirps on every decoded packet) — mutually exclusive.
-10. **Time** — clock `Format` (12/24h) + `UTC` offset.
-11. **Power** — `Battery` %, `Voltage`, `Charging` (info only).
+9. **Time** — clock `Format` (12/24h) + `UTC` offset.
+10. **Power** — `Battery` %, `Voltage`, `Charging` (info only).
 
 A boot **Splash** (logo + version + build date) shows ~3 s first.
 

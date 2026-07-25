@@ -13,7 +13,6 @@ enum {
   PAGE_MESH,
   PAGE_RXLOG,
   PAGE_RADIO,
-  PAGE_GPS,
   PAGE_NAV,
   PAGE_BLUETOOTH,
   PAGE_BUZZ,
@@ -64,29 +63,20 @@ public:
   RadioScreen(UITask* task, NodePrefs* prefs);
 };
 
-class GPSScreen : public ElementScreen {
-  UIElement _items[6];
-protected:
-  int pageIndex() const override { return PAGE_GPS; }
-  int pageCount() const override { return PAGE_COUNT; }
-public:
-  GPSScreen(UITask* task, NodePrefs* prefs);
-};
-
-// Compass / waypoint page ("Nav"). Favourite contacts (starred in the app) that
-// advertised a location are the waypoints; shows great-circle distance + true
-// bearing from our GPS fix, plus a north-up compass rose built entirely from font
-// glyphs (the M1 has no magnetometer, so N is always up -- orient the device like
-// a map). Distance/bearing use the same haversine math as Meshtastic's GeoCoord.
+// Navigation + fix page ("Nav"). Favourite contacts (starred in the app) that advertised
+// a location are the waypoints; the top rows give great-circle distance and true bearing
+// to the selected one, and the Target row carries an arrow pointing the way to go. Below
+// that sit the read-only GPS fix rows (the M1's physical switch controls the receiver, so
+// there is nothing to toggle here; the status-bar 📍 reflects its state).
+// Distance/bearing use the same haversine math as Meshtastic's GeoCoord.
 class NavScreen : public ElementScreen {
-  UIElement _items[5];
+  UIElement _items[10];
   int _target = 0;    // index among the favourite contacts that have a location
 protected:
   int pageIndex() const override { return PAGE_NAV; }
   int pageCount() const override { return PAGE_COUNT; }
 public:
   NavScreen(UITask* task, NodePrefs* prefs);
-  int render(DisplayDriver& display) override;         // base rows + the compass rose
   const char* targetName();                            // current waypoint name ("--" if none)
   void nextTarget();                                   // cycle to the next located contact
   bool targetVector(double& dist_m, double& brg_deg);  // false if no fix or no waypoint
@@ -195,10 +185,11 @@ public:
 };
 
 // Live RX log: every packet the radio decodes, newest first, each row showing the
-// packet type, signal (RSSI/SNR), and the relay path bytes it travelled (rightmost
-// = the node we actually heard; origin key byte when direct; "--" if the type has
-// no identity). Rebuilt every render from MyMesh's rx_log ring (the source of
-// truth); rows scroll but don't drill down. Age ("5m") is right-aligned.
+// packet type, signal (RSSI/SNR), the EMITTER (the node whose transmission we actually
+// heard) and the hops it travelled. The last two are shown only when the frame proves
+// them outright, "--" otherwise -- see RxLogScreen::rebuild. Rebuilt every render from
+// MyMesh's rx_log ring (the source of truth); rows scroll but don't drill down. Age
+// ("5m") is right-aligned.
 class RxLogScreen : public ElementScreen {
 public:
   struct RxRef { RxLogScreen* scr; int idx; };

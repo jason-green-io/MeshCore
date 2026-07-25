@@ -84,22 +84,36 @@ struct AdvertPath {
   uint8_t path[MAX_PATH_SIZE];
 };
 
+// How the EMITTER hash of an RxLogEntry was obtained -- i.e. how much the packet really
+// proves about which radio keyed up for the copy this node heard, as opposed to which
+// node originally composed it. See MyMesh::logRx for the per-type derivation.
+// Nothing here is a guess: an emitter is recorded only when the frame's own routing rules
+// leave exactly one possible transmitter. Anything short of that stays unattributed.
+enum RxEmitter : uint8_t {
+  RX_EMIT_NONE = 0,       // nothing on the wire names the transmitter
+  RX_EMIT_RELAY,          // hash a flood relay appended to the path before retransmitting
+  RX_EMIT_TRACE_HOP,      // the TRACE route entry just before the one that matched
+  RX_EMIT_ORIGIN,         // 0 hops: heard the originator itself; identity read from the payload
+  RX_EMIT_ORIGIN_SIGNED,  // ditto, and the payload is signature-bound to that key (ADVERT)
+};
+
 // One received-packet log entry (newest-first ring, see MyMesh::logRx). Captures every
-// packet the radio decodes: type/signal/hops, the first byte of the ORIGIN's identity
-// when the raw payload carries one (src hash / pubkey / channel hash), and the trailing
-// relay hashes from the accumulated path -- the nodes this copy actually came through,
-// ending with the transmitter we heard.
+// packet the radio decodes: type/signal/hops plus the EMITTER -- the node whose antenna
+// this copy actually came off -- resolved from whatever the raw frame proves (appended
+// flood path, TRACE route list, or the origin identity when nothing relayed it).
 struct RxLogEntry {
   uint32_t timestamp;   // RTC epoch secs at reception
   uint8_t  ptype;       // PAYLOAD_TYPE_*
   int8_t   rssi;        // dBm
   int8_t   snr;         // dB (rounded)
-  uint8_t  hops;        // path hash count (relays so far)
+  uint8_t  hops;        // relays travelled (valid only when hops_valid)
+  uint8_t  hops_valid;  // 1 when the frame records the distance COVERED: a flood path grows by
+                        // one hash per relay, a TRACE by one SNR. A direct path instead shrinks
+                        // as it goes, counting hops still to come -- so travelled is unknowable
   uint8_t  flood;       // 1 = flood route, 0 = direct
-  int16_t  key0;        // first byte of origin key / channel hash, -1 if the type has none
-  uint8_t  via[4];      // trailing path bytes: relays heard, oldest..newest (newest = transmitter)
-  uint8_t  via_len;     // 0..4 bytes valid in via[] (0: direct from origin, or TRACE)
-  uint8_t  hop_bytes;   // path hash size: bytes per hop (1..4), so the last hop = last hop_bytes of via[]
+  uint8_t  emit[3];     // emitter hash, leading byte first (as printed); network hash size, max 3
+  uint8_t  emit_len;    // bytes valid in emit[]; 0 = emitter not identifiable
+  uint8_t  emit_src;    // RxEmitter: which rule produced emit[] (how much to trust it)
 };
 
 class MyMesh : public BaseChatMesh, public DataStoreHost {

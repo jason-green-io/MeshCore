@@ -119,7 +119,6 @@ void UITask::begin(DisplayDriver* display, SensorManager* sensors, NodePrefs* no
   pages[PAGE_MESH]      = new MeshScreen(this, node_prefs);
   pages[PAGE_RXLOG]     = new RxLogScreen(this, node_prefs);
   pages[PAGE_RADIO]     = new RadioScreen(this, node_prefs);
-  pages[PAGE_GPS]       = new GPSScreen(this, node_prefs);
   pages[PAGE_NAV]       = new NavScreen(this, node_prefs);
   pages[PAGE_BLUETOOTH] = new BluetoothScreen(this, node_prefs);
   pages[PAGE_BUZZ]      = new BuzzScreen(this, node_prefs);

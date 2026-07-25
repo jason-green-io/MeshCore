@@ -358,18 +358,6 @@ RadioScreen::RadioScreen(UITask* task, NodePrefs* prefs) : ElementScreen(task, p
   _elems = _items; _count = 10;
 }
 
-// ============================================================ GPSScreen
-GPSScreen::GPSScreen(UITask* task, NodePrefs* prefs) : ElementScreen(task, prefs, "GPS") {
-  // No software GPS toggle -- the M1's physical switch controls the receiver; this page is
-  // read-only fix info (the 📍 status-bar icon still reflects on/off state).
-  _items[0] = makeLabel("Fix",   gpsFixText,     task);
-  _items[1] = makeLabel("Last",  gpsLastFixText, task);
-  _items[2] = makeLabel("Sats",  gpsSatsText,    task);
-  _items[3] = makeLabel("Pos",   gpsLatLonText,  task);
-  _items[4] = makeLabel("Alt",   gpsAltText,     task);
-  _elems = _items; _count = 5;
-}
-
 // ============================================================ NavScreen
 // Favourite contacts (starred in the app: flags bit 0) that advertised a location
 // are the waypoints (MeshCore has no separate waypoint protocol). gps_lat/lon are
@@ -411,7 +399,6 @@ static void greatCircle(double lat1, double lon1, double lat2, double lon2,
 }
 
 static NavScreen* NV(const UIElement& e) { return (NavScreen*)e.ctx; }
-static const char* navTargetText(const UIElement& e) { return NV(e)->targetName(); }
 static void navNextCb(const UIElement& e) { NV(e)->nextTarget(); }
 
 static const char* navDistText(const UIElement& e) {
@@ -458,6 +445,32 @@ static const char* navEtaText(const UIElement& e) {
   return b;
 }
 
+// The "which way do I go" arrow, shown against the Target row. When moving (a GPS course
+// above NAV_MOVE_KMH) it is heading-up: "up" is the way you are already travelling, so the
+// arrow is the direction to TURN. Stopped, or with no course in the fix, it falls back to
+// north-up -- the M1 has no magnetometer, so hold the device like a map and up is true
+// north. Empty when there is no fix or no waypoint to point at.
+static const char* navArrow(NavScreen* nv) {
+  static const char* const arrows[8] = {
+    "\xE2\x86\x91", "\xE2\x86\x97", "\xE2\x86\x92", "\xE2\x86\x98",   // ↑ ↗ → ↘
+    "\xE2\x86\x93", "\xE2\x86\x99", "\xE2\x86\x90", "\xE2\x86\x96"    // ↓ ↙ ← ↖
+  };
+  double dist, brg;
+  if (!nv->targetVector(dist, brg)) return "";
+  double kmh, course;
+  if (nv->motion(kmh, course) && kmh >= NAV_MOVE_KMH && course >= 0) {
+    brg = fmod(brg - course + 360.0, 360.0);       // rotate into heading-up
+  }
+  return arrows[((int)(brg / 45.0 + 0.5)) % 8];
+}
+
+static const char* navTargetText(const UIElement& e) {
+  static char b[32];
+  const char* arrow = navArrow(NV(e));             // "" when we can't point anywhere
+  snprintf(b, sizeof(b), "%s%s%s", arrow, arrow[0] ? " " : "", NV(e)->targetName());
+  return b;
+}
+
 const char* NavScreen::targetName() {
   static char b[26];
   ContactInfo ci;
@@ -501,58 +514,20 @@ bool NavScreen::motion(double& speed_kmh, double& course_deg) {
 }
 
 NavScreen::NavScreen(UITask* task, NodePrefs* prefs) : ElementScreen(task, prefs, "Nav") {
+  // Navigation first (what you look at while walking), then the read-only fix rows the
+  // GPS page used to hold. No software GPS toggle -- the M1's physical switch controls
+  // the receiver (the 📍 status-bar icon still reflects on/off state).
   _items[0] = makeCycleText("Target", this, navTargetText, navNextCb);
   _items[1] = makeLabel("Dist",  navDistText,  this);
   _items[2] = makeLabel("Brg",   navBrgText,   this);
   _items[3] = makeLabel("Speed", navSpeedText, this);
   _items[4] = makeLabel("ETA",   navEtaText,   this);
-  _elems = _items; _count = 5;
-}
-
-int NavScreen::render(DisplayDriver& d) {
-  int ret = ElementScreen::render(d);   // status bar, rows, page dots
-
-  // Compass rose in the band under the rows, all font glyphs at the page's regular
-  // 16px size: a ring of cardinal letters around a centre arrow that points at the
-  // target. When moving (GPS course available above NAV_MOVE_KMH) the rose is
-  // heading-up -- "up" is the way you're travelling, the arrow shows which way to
-  // turn, and the N/E/S/W ring rotates to keep pointing at true north. Stationary
-  // (or no course) it falls back to north-up. "?" when there's no fix or waypoint.
-  static const char* const arrows[8] = {
-    "\xE2\x86\x91", "\xE2\x86\x97", "\xE2\x86\x92", "\xE2\x86\x98",   // ↑ ↗ → ↘
-    "\xE2\x86\x93", "\xE2\x86\x99", "\xE2\x86\x90", "\xE2\x86\x96"    // ↓ ↙ ← ↖
-  };
-  // ring offsets per 45° sector (0=up), elliptical to match text metrics (24px wide, 16 tall)
-  static const int RX[8] = { 0, 17, 24, 17, 0, -17, -24, -17 };
-  static const int RY[8] = { -16, -11, 0, 11, 16, 11, 0, -11 };
-
-  double dist, brg;
-  bool have = targetVector(dist, brg);
-
-  double kmh, course;
-  bool heading_up = motion(kmh, course) && kmh >= NAV_MOVE_KMH && course >= 0;
-
-  double brg_shown = (heading_up && have) ? fmod(brg - course + 360.0, 360.0) : brg;
-  const char* mark = have ? arrows[((int)(brg_shown / 45.0 + 0.5)) % 8] : "?";
-
-  // where true north sits on the ring: top when north-up, rotated by -course when heading-up
-  double north_at = heading_up ? fmod(360.0 - course, 360.0) : 0.0;
-  int nsec = ((int)(north_at / 45.0 + 0.5)) % 8;
-
-  const int cx = d.width() / 2;
-  const int rows_end = contentTop() + _count * (UIELEM_ROW_H + 2 * UIELEM_PAD);
-  const int cy = (rows_end + contentBottom()) / 2;   // center of the free band
-  const int by = cy - 8;                             // text baseline of the middle ring row
-
-  d.setColor(DisplayDriver::LIGHT);
-  d.setTextSize(1);
-  d.drawTextCentered(cx, by, mark);                  // centre arrow
-  static const char* const card[4] = { "N", "E", "S", "W" };
-  for (int k = 0; k < 4; k++) {
-    int s = (nsec + 2 * k) % 8;                       // N, then +90° each for E/S/W
-    d.drawTextCentered(cx + RX[s], by + RY[s], card[k]);
-  }
-  return ret;
+  _items[5] = makeLabel("Fix",   gpsFixText,     task);
+  _items[6] = makeLabel("Last",  gpsLastFixText, task);
+  _items[7] = makeLabel("Sats",  gpsSatsText,    task);
+  _items[8] = makeLabel("Pos",   gpsLatLonText,  task);
+  _items[9] = makeLabel("Alt",   gpsAltText,     task);
+  _elems = _items; _count = 10;
 }
 
 // ============================================================ BluetoothScreen
@@ -935,39 +910,49 @@ RxLogScreen::RxLogScreen(UITask* task, NodePrefs* prefs)
 
 // Rebuilt every render from MyMesh's rx_log ring (newest first). Each row is a set
 // of fixed-width columns (Unifont is monospace, so printf padding lines them up):
-// "TY -rss/+sn LH  Hh" with the relative age right-aligned (re-rendered each
-// refresh, so the ages stay current). LH = the last hop: the path hash of the node
-// whose transmission we actually heard.
+// "TY -rss/+sn EM  Hh" with the relative age right-aligned (re-rendered each
+// refresh, so the ages stay current).
 //
-// Only FLOOD packets carry this: each relay appends its own hash to the end of the
-// path, so the last hop_bytes of via[] is the node that just keyed up. Printed as one
-// contiguous fingerprint -- "FE" on a 1-byte network, "EEEEFE" on a 3-byte one. A
-// 0-hop flood is heard straight from the origin: its key/channel byte. DIRECT-routed
-// packets do NOT record the transmitter (their path is a forward route consumed hop by
-// hop, and the sender already popped itself), so the emitter is unknown -> "--". Also
-// "--" when the type carries no identity at all (ACK etc). The hops column is the path
-// length.
+// Both of the last two columns are facts or nothing -- never an inference:
+//
+//   EM  the EMITTER: the node whose antenna this copy came off, NOT the node that
+//       composed the packet. Printed as one contiguous fingerprint at the network's
+//       path-hash size ("FE" on a 1-byte network, "EEEEFE" on a 3-byte one), and only
+//       where the routing rules leave exactly one possible transmitter: a relay's
+//       appended flood hash, a TRACE route entry, or the origin itself on a packet
+//       nothing could have relayed (0-hop flood, or an advert / discovery packet,
+//       which are only ever sent zero-hop). See MyMesh::logRx.
+//
+//   Hh  hops TRAVELLED. A flood path grows by one hash per relay and a TRACE by one
+//       SNR, so both record the distance covered; every other direct path is a forward
+//       route that SHRINKS as it goes, recording only the hops still to come.
+//
+// "--" in either column means the frame simply does not carry it -- e.g. any direct-
+// routed packet (the emitter strips itself off the path), a bare ACK, a channel message
+// (its key names the CHANNEL, not a station), or an advert replayed by an app's "share".
 void RxLogScreen::rebuild() {
   static RxLogEntry rx[RX_LOG_SIZE];                   // transient scratch (single-threaded)
   int got = the_mesh.getRxLog(rx, RX_LOG_SIZE);
-  const int via_w = 6;   // always pad the last-hop to 3 bytes (6 hex), right-justified, so the
+  const int via_w = 6;   // always pad the emitter to 3 bytes (6 hex), right-justified, so the
                          // hop-count column stays fixed regardless of what's in view
   int n = 0;
   for (int i = 0; i < got; i++) {
     const RxLogEntry& e = rx[i];
-    int hb = e.hop_bytes ? e.hop_bytes : 1;                   // path hash size: bytes per hop
-    int nb = (e.via_len < hb) ? e.via_len : hb;               // the last hop = its whole hash
     char via[12];
-    if (e.flood && nb > 0) {
-      char* p = via;                                          // flood relay: last hash = node we heard
-      for (int k = e.via_len - nb; k < e.via_len; k++) p += sprintf(p, "%02X", e.via[k]);
-    } else if (e.flood && e.key0 >= 0) {
-      sprintf(via, "%02X", (unsigned)e.key0);                 // 0-hop flood: heard the origin directly
+    if (e.emit_len == 0) {
+      strcpy(via, "--");                                      // emitter not on the wire
     } else {
-      strcpy(via, "--");                                      // direct route (emitter not in packet), or no identity
+      char* p = via;
+      for (int k = 0; k < e.emit_len; k++) p += sprintf(p, "%02X", e.emit[k]);
     }
-    snprintf(_rows[n].line, sizeof(_rows[n].line), "%s %4d/%+3d %*s %u",
-             rxTypeLabel(e.ptype), (int)e.rssi, (int)e.snr, via_w, via, (unsigned)e.hops);
+    char hops[4];
+    if (e.hops_valid) {
+      snprintf(hops, sizeof(hops), "%u", (unsigned)e.hops);
+    } else {
+      strcpy(hops, "--");                                     // direct: distance covered unknown
+    }
+    snprintf(_rows[n].line, sizeof(_rows[n].line), "%s %4d/%+3d %*s %s",
+             rxTypeLabel(e.ptype), (int)e.rssi, (int)e.snr, via_w, via, hops);
     relTime(_rows[n].time, sizeof(_rows[n].time), e.timestamp);
     _refs[n].scr = this; _refs[n].idx = n;
     _items[n] = makeMessageRow(_rows[n].line, &_refs[n], rxRowTime, rxRowNoop);
