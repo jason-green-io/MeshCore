@@ -406,12 +406,12 @@ static const char* navTargetTextCb(const UIElement& e) { return NV(e)->targetNam
 // hide the ETA (it would blow up toward infinity as speed -> 0).
 static const double NAV_MOVE_KMH = 1.5;
 
-// The "which way do I go" arrow, appended to the bearing. When moving (a GPS course above
-// NAV_MOVE_KMH) it is heading-up: "up" is the way you are already travelling, so the arrow
-// is the direction to TURN, which is why it earns a column next to the true bearing rather
-// than just restating it. Stopped, or with no course in the fix, it falls back to north-up
-// -- the M1 has no magnetometer, so hold the device like a map and up is true north. Empty
-// when there is no fix or no waypoint to point at.
+// The "which way do I go" arrow: the target's direction RELATIVE TO THE NODE'S MOTION.
+// Rotating the true bearing by the GPS course makes "up" the way you are already
+// travelling, so the arrow is the direction to TURN -- which is only meaningful while
+// actually moving. Stopped, or with no course in the fix, there is nothing to be relative
+// to: the M1 has no magnetometer, so a north-up arrow would be assuming how you happen to
+// be holding the device. Empty in that case, and the row shows "--" for the direction.
 static const char* navArrow(NavScreen* nv) {
   static const char* const arrows[8] = {
     "\xE2\x86\x91", "\xE2\x86\x97", "\xE2\x86\x92", "\xE2\x86\x98",   // ↑ ↗ → ↘
@@ -420,10 +420,9 @@ static const char* navArrow(NavScreen* nv) {
   double dist, brg;
   if (!nv->targetVector(dist, brg)) return "";
   double kmh, course;
-  if (nv->motion(kmh, course) && kmh >= NAV_MOVE_KMH && course >= 0) {
-    brg = fmod(brg - course + 360.0, 360.0);       // rotate into heading-up
-  }
-  return arrows[((int)(brg / 45.0 + 0.5)) % 8];
+  if (!nv->motion(kmh, course) || kmh < NAV_MOVE_KMH || course < 0) return "";
+  double rel = fmod(brg - course + 360.0, 360.0);
+  return arrows[((int)(rel / 45.0 + 0.5)) % 8];
 }
 
 static const char* navDistText(const UIElement& e) {
@@ -441,9 +440,9 @@ static const char* navBrgText(const UIElement& e) {
   double d, brg;
   if (!NV(e)->targetVector(d, brg)) { strcpy(b, "--"); return b; }
   static const char* const pts[8] = { "N", "NE", "E", "SE", "S", "SW", "W", "NW" };
-  const char* arrow = navArrow(NV(e));             // "" when we can't point anywhere
-  snprintf(b, sizeof(b), "%d\xC2\xB0 %s%s%s", (int)(brg + 0.5) % 360,
-           pts[((int)(brg / 45.0 + 0.5)) % 8], arrow[0] ? " " : "", arrow);
+  const char* arrow = navArrow(NV(e));             // "" when we are not moving
+  snprintf(b, sizeof(b), "%d\xC2\xB0 %s %s", (int)(brg + 0.5) % 360,
+           pts[((int)(brg / 45.0 + 0.5)) % 8], arrow[0] ? arrow : "--");
   return b;
 }
 

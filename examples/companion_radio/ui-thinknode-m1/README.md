@@ -99,11 +99,12 @@ current page reverse-video; tall pages get a glyph scrollbar (│ track, █ thu
    can't be probed, so an off-band preset is never offered); read-only `Freq`/`BW`/`SF`/`CR`/`TX`
    (set via the app) + live `Noise`/`RSSI`/`SNR`.
 6. **Nav** — navigation and GPS on one page. `Target` cycles located favourite contacts; `Dist`;
-   `Brg/Dir` gives the true bearing followed by an **arrow pointing the way to go** (when a fix
-   and waypoint are available): **heading-up while moving** (rotated by GPS course, so the arrow
-   is the direction to *turn*, not a restatement of the bearing), **north-up when stopped** (the
-   M1 has no magnetometer — hold the device like a map). Then `Speed`, `ETA`, and the
-   read-only last-good-fix rows
+   `Brg/Dir` gives the true bearing followed by the target's direction **relative to how you are
+   moving** — the GPS course rotates the bearing so "up" is the way you are already travelling
+   and the arrow is the direction to *turn*. That only means anything in motion, so stopped (or
+   with no course in the fix) the direction is `--`: the M1 has no magnetometer, so a north-up
+   arrow would just be assuming how you happen to be holding the device. `Speed` and `ETA` are
+   likewise `--` without data. Then the read-only last-good-fix rows
    `Fix`/`Last`/`Sats`/`Pos`/`Alt` (the M1's physical switch controls the receiver; the 📍 status
    icon reflects it). `--` without a fix or waypoint.
 7. **Bluetooth** — `Bluetooth` toggle, `App` (connected?), `Pin`.
