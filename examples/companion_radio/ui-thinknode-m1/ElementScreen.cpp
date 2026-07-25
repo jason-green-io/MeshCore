@@ -220,23 +220,21 @@ static void batteryGlyph(UITask* task, char out[4]) {
   out[0] = (char)0xE2; out[1] = (char)0x96; out[2] = (char)(0x80 + level); out[3] = 0;
 }
 
-// The top rule's right-hand side: ═╡🔧📱📍⚡▂╞═╡12:34╞═
-// Status indicators and the clock are two separate islands wearing the same ╡ ╞ chrome as
-// the page title, with a column of rule between them and one after the clock. Within an
-// island the glyphs are packed column-adjacent -- the bracket is what separates a group,
-// so padding inside one only makes the group read as two.
-// Returns the left edge of the leftmost island, i.e. where the caller's rule + title must
-// stop.
+// The top rule's right-hand side: ═╡🔧📱📍⚡▂12:34╞═
+// Status indicators, battery and clock share ONE island wearing the same ╡ ╞ chrome as the
+// page title, with a column of rule after it. Everything inside is packed column-adjacent:
+// the bracket is what marks the group off from the rule, so padding within it only makes
+// one group read as several.
+// Returns the island's left edge, i.e. where the caller's rule + title must stop.
 int statusCluster(DisplayDriver& d, UITask* task, NodePrefs* prefs) {
   d.setTextSize(1);
   const int ty = frameTop();
 
   char clk[12];
   uiFormatClock(prefs, task->currentEpoch(), clk, sizeof(clk));
-  const int cw = d.getTextWidth(clk);
 
-  // Status indicators, left to right, battery gauge last (the charging bolt precedes it).
-  const char* icons[6]; DisplayDriver::Color col[6]; int ni = 0;
+  // Island contents, left to right: status indicators, charging bolt, battery gauge, clock.
+  const char* icons[8]; DisplayDriver::Color col[8]; int ni = 0;
   if (task->isCLIRescue()) {                      // rescue: companion link suspended
     icons[ni] = "\xF0\x9F\x94\xA7"; col[ni] = DisplayDriver::RED; ni++;   // 🔧
   } else {
@@ -251,31 +249,23 @@ int statusCluster(DisplayDriver& d, UITask* task, NodePrefs* prefs) {
   char blk[4];
   batteryGlyph(task, blk);
   icons[ni] = blk; col[ni] = DisplayDriver::GREEN; ni++;
+  icons[ni] = clk; col[ni] = DisplayDriver::LIGHT; ni++;
 
   int iw = 0;
   for (int i = 0; i < ni; i++) iw += d.getTextWidth(icons[i]);
 
-  // Lay out right-to-left from the panel edge, then draw.
-  const int clock_right = d.width() - RULE_RUN;
-  const int clock_left  = clock_right - (CAP_W + cw + CAP_W);
-  const int stat_right  = clock_left - RULE_RUN;
-  const int stat_left   = stat_right - (CAP_W + iw + CAP_W);
+  const int right = d.width() - RULE_RUN;         // one column of ═ after the island
+  const int left  = right - (CAP_W + iw + CAP_W);
 
-  int x = islandOpen(d, stat_left, ty, iw);
+  int x = islandOpen(d, left, ty, iw);
   for (int i = 0; i < ni; i++) {                  // packed: no padding inside the bracket
     d.setColor(col[i]);
     d.setCursor(x, ty);
     d.print(icons[i]);
     x += d.getTextWidth(icons[i]);
   }
-  x = islandOpen(d, clock_left, ty, cw);
-  d.setColor(DisplayDriver::LIGHT);
-  d.setCursor(x, ty);
-  d.print(clk);
-
-  ruleRun(d, stat_right, clock_left, ty);         // ═ between the two islands
-  ruleRun(d, clock_right, d.width(), ty);         // ═ from the clock to the panel edge
-  return stat_left;
+  ruleRun(d, right, d.width(), ty);               // ═ from the island to the panel edge
+  return left;
 }
 
 // Truncate a UTF-8 title to <= maxw px, appending an ellipsis if it doesn't fit.
