@@ -271,17 +271,7 @@ int statusCluster(DisplayDriver& d, UITask* task, NodePrefs* prefs) {
 // Truncate a UTF-8 title to <= maxw px, appending an ellipsis if it doesn't fit.
 static void fitTitle(DisplayDriver& d, const char* src, int maxw, char* dst, size_t cap) {
   strncpy(dst, src, cap - 1); dst[cap - 1] = 0;
-  if ((int)d.getTextWidth(dst) <= maxw) return;
-  const char* ell = "\xE2\x80\xA6";              // …
-  int ew = d.getTextWidth(ell);
-  size_t len = strlen(dst);
-  while (len > 0) {
-    size_t nl = len - 1;
-    while (nl > 0 && ((unsigned char)dst[nl] & 0xC0) == 0x80) nl--;   // step back a codepoint
-    dst[nl] = 0; len = nl;
-    if ((int)d.getTextWidth(dst) + ew <= maxw) break;
-  }
-  if (len + strlen(ell) < cap) strcat(dst, ell);
+  uiFitWidth(d, dst, maxw, cap);
 }
 
 // Draw a horizontal rule at row `y` with an optional ╡ title ╞ bookended into it,

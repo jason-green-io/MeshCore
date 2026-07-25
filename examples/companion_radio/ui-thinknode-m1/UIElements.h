@@ -12,6 +12,11 @@
 
 enum class ElemKind : uint8_t { Label, Toggle, Action, OptionCycle };
 
+// Truncate a UTF-8 string in place to <= maxw px, appending an ellipsis if anything was
+// cut. Shared by the element rows (which truncate VALUES, never their captions) and the
+// window chrome's page title.
+void uiFitWidth(DisplayDriver& d, char* s, int maxw, size_t cap);
+
 struct UIElement;
 
 // All callbacks are plain C function pointers (no std::function / no heap).

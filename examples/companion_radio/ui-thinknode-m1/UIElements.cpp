@@ -1,4 +1,5 @@
 #include "UIElements.h"
+#include <string.h>
 
 UIElement makeLabel(const char* label, ElemTextGetFn value, void* ctx) {
   UIElement e;
@@ -89,6 +90,22 @@ static int drawSymRight(DisplayDriver& d, int right, int y, const char* sym) {
   return right - w;
 }
 
+// Truncate `s` in place to <= maxw px, appending an ellipsis if anything was cut. Steps
+// back whole codepoints, so a multi-byte glyph is never sliced into garbage.
+void uiFitWidth(DisplayDriver& d, char* s, int maxw, size_t cap) {
+  if ((int)d.getTextWidth(s) <= maxw) return;
+  const char* ell = "\xE2\x80\xA6";                 // …
+  const int ew = d.getTextWidth(ell);
+  size_t len = strlen(s);
+  while (len > 0) {
+    size_t nl = len - 1;
+    while (nl > 0 && ((unsigned char)s[nl] & 0xC0) == 0x80) nl--;   // step back a codepoint
+    s[nl] = 0; len = nl;
+    if ((int)d.getTextWidth(s) + ew <= maxw) break;
+  }
+  if (len + strlen(ell) < cap) strcat(s, ell);
+}
+
 void UIElement::draw(DisplayDriver& d, int x, int y, int w, bool focused) const {
   // Selection is a full-row reverse-video bar (first-gen iPod style); the caller
   // (ElementScreen::render) paints it at full panel width before this runs, so
@@ -114,7 +131,11 @@ void UIElement::draw(DisplayDriver& d, int x, int y, int w, bool focused) const 
     return;
   }
 
-  // single-row: caption on the left, a type glyph (+ value) on the right
+  // single-row: caption on the left, a type glyph (+ value) on the right.
+  // The caption is what tells you WHICH row this is, so it keeps its full width and any
+  // shortfall comes out of the value; only a caption too long for the row itself is cut.
+  d.translateUTF8ToBlocks(buf, label ? label : "", sizeof(buf));
+  const int val_left = tx + d.getTextWidth(buf) + 3;   // values may use everything right of it
   int label_right = rightX;
 
   switch (kind) {
@@ -139,13 +160,13 @@ void UIElement::draw(DisplayDriver& d, int x, int y, int w, bool focused) const 
       }
       char vbuf[24];
       d.translateUTF8ToBlocks(vbuf, (val && val[0]) ? val : "", sizeof(vbuf));
-      int vw = d.getTextWidth(vbuf);
       d.setColor(fg);
       int rax = drawSymRight(d, rightX, ty, SYM_PLAY);     // ▶ on the right
-      int valx = rax - 2 - vw;
+      uiFitWidth(d, vbuf, rax - 2 - (val_left + d.getTextWidth(SYM_LEFT) + 2), sizeof(vbuf));
+      int valx = rax - 2 - d.getTextWidth(vbuf);
       d.setCursor(valx, ty);
       d.print(vbuf);
-      label_right = drawSymRight(d, valx - 2, ty, SYM_LEFT) - 3;   // ◀ left of value
+      drawSymRight(d, valx - 2, ty, SYM_LEFT);             // ◀ left of value
       break;
     }
     case ElemKind::Label: {
@@ -154,10 +175,9 @@ void UIElement::draw(DisplayDriver& d, int x, int y, int w, bool focused) const 
         if (val && val[0]) {
           char vbuf[24];
           d.translateUTF8ToBlocks(vbuf, val, sizeof(vbuf));
-          int vw = d.getTextWidth(vbuf);
+          uiFitWidth(d, vbuf, rightX - val_left, sizeof(vbuf));
           d.setColor(fg);
           d.drawTextRightAlign(rightX, ty, vbuf);
-          label_right = rightX - vw - 3;
         }
       }
       break;
@@ -165,7 +185,6 @@ void UIElement::draw(DisplayDriver& d, int x, int y, int w, bool focused) const 
   }
 
   d.setColor(fg);
-  d.translateUTF8ToBlocks(buf, label ? label : "", sizeof(buf));
   int lw = label_right - tx;
   if (lw < 1) lw = 1;
   d.drawTextEllipsized(tx, ty, lw, buf);

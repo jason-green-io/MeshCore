@@ -64,8 +64,8 @@ public:
 };
 
 // Navigation + fix page ("Nav"). Favourite contacts (starred in the app) that advertised
-// a location are the waypoints; the top rows give great-circle distance and true bearing
-// to the selected one, and the Target row carries an arrow pointing the way to go. Below
+// a location are the waypoints; the top rows give great-circle distance and, on Brg/Dir,
+// the true bearing to the selected one followed by an arrow pointing the way to go. Below
 // that sit the read-only GPS fix rows (the M1's physical switch controls the receiver, so
 // there is nothing to toggle here; the status-bar 📍 reflects its state).
 // Distance/bearing use the same haversine math as Meshtastic's GeoCoord.
