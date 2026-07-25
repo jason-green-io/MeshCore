@@ -7,6 +7,11 @@
 #ifdef XIAO_NRF52
 
 class IkokaStickNRFBoard : public NRF52BoardDCDC {
+protected:
+#ifdef NRF52_POWER_MANAGEMENT
+  void initiateShutdown(uint8_t reason) override;
+#endif
+
 public:
   IkokaStickNRFBoard() : NRF52Board("XIAO_NRF52_OTA") {}
   void begin();

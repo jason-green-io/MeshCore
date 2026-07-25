@@ -13,11 +13,17 @@ SimpleMeshTables tables;
 
 MyMesh the_mesh(board, radio_driver, *new ArduinoMillis(), fast_rng, rtc_clock, tables);
 
+#ifndef PWRMGT_REBOOT_ON_RADIO_FAIL
 void halt() {
   while (1) ;
 }
+#endif
 
 static char command[160];
+
+#ifndef USER_BTN_PRESSED
+#define USER_BTN_PRESSED LOW
+#endif
 
 // For power saving
 unsigned long POWERSAVING_FIRSTSLEEP_SECS = 120; // The first sleep (if enabled) from boot
@@ -40,7 +46,8 @@ void setup() {
 #endif
 
 #ifdef DISPLAY_CLASS
-  if (display.begin()) {
+  bool display_ok = display.begin();
+  if (display_ok) {
     display.startFrame();
     display.setCursor(0, 0);
     display.print("Please wait...");
@@ -48,9 +55,113 @@ void setup() {
   }
 #endif
 
+#if defined(PWRMGT_CHARGE_GATE) && defined(PWRMGT_VOLTAGE_BOOTLOCK) && PWRMGT_VOLTAGE_BOOTLOCK > 0
+  // Opt-in (see PWRMGT_CHARGE_GATE in the variant): on external power with a
+  // weak battery, checkBootVoltage() lets the boot proceed. Hold off starting
+  // the radio until the charger has lifted the cell -- a TX burst from the PA
+  // can brown out a weak battery. Only meaningful where isExternalPowered()
+  // can actually see the charger (nRF52 senses USB VBUS); boards fed from a
+  // solar/charge controller that bypasses VBUS must leave this off, or they
+  // would never enter the gate at all.
+  if (board.isExternalPowered()) {
+    const unsigned long charging_since = millis();
+    unsigned long next_log = 0;
+#ifdef DISPLAY_CLASS
+    unsigned long next_render = 0;
+  #ifdef PIN_USER_BTN
+    // Charging can take hours, so keep the panel dark (saving ~10-20mA) until
+    // the user asks for status with the button.
+    bool status_visible = false;
+    unsigned long status_off_at = 0;
+    if (display_ok) display.turnOff();
+  #else
+    // No button to wake it with -- a blank screen would look like a dead node,
+    // so leave the status up for the duration.
+    bool status_visible = true;
+  #endif
+#endif
+#ifdef BAT_NOT_CHARGING
+    pinMode(BAT_NOT_CHARGING, INPUT_PULLUP);  // ~CHG is open-drain
+#endif
+    uint16_t mv = board.getBattMilliVolts();
+    while (mv > 1000 && mv < PWRMGT_VOLTAGE_BOOTLOCK + 100) {
+      if (millis() >= next_log) {
+        Serial.print("Charging, waiting for safe voltage to start radio: ");
+        Serial.print(mv); Serial.println(" mV");
+        next_log = millis() + 5000;
+      }
+      if (!board.isExternalPowered()) {
+        // charger gone mid-wait: reboot so boot protection can power us
+        // off until the voltage recovers
+        board.reboot();
+      }
+#ifdef DISPLAY_CLASS
+      if (display_ok) {
+  #ifdef PIN_USER_BTN
+        if (digitalRead(PIN_USER_BTN) == USER_BTN_PRESSED) {
+          if (!status_visible) {
+            display.turnOn();
+            status_visible = true;
+            next_render = 0;
+          }
+          status_off_at = millis() + 20000;   // stay on 20s after last press
+        } else if (status_visible && millis() >= status_off_at) {
+          display.turnOff();
+          status_visible = false;
+        }
+  #endif
+        if (status_visible && millis() >= next_render) {
+          char tmp[32];
+          unsigned long secs = (millis() - charging_since) / 1000;
+          const char* state =
+#ifdef BAT_NOT_CHARGING
+            (digitalRead(BAT_NOT_CHARGING) == LOW) ? "Charging" : "Not charging";
+#else
+            "Waiting for charge";
+#endif
+          display.startFrame();
+          display.setCursor(0, 0);
+          display.print(state);
+          display.setCursor(0, 12);
+          sprintf(tmp, "BATT: %d.%02dV", mv / 1000, (mv % 1000) / 10);
+          display.print(tmp);
+          display.setCursor(0, 24);
+          sprintf(tmp, "Elapsed: %02lu:%02lu:%02lu", secs / 3600, (secs / 60) % 60, secs % 60);
+          display.print(tmp);
+          display.endFrame();
+          next_render = millis() + 1000;
+        }
+      }
+#endif
+      delay(200);
+      mv = board.getBattMilliVolts();
+    }
+#ifdef DISPLAY_CLASS
+    if (display_ok) display.turnOff();   // UITask::begin() turns it back on
+#endif
+  }
+#endif
+
   if (!radio_init()) {
     MESH_DEBUG_PRINTLN("Radio init failed!");
+#ifdef PWRMGT_REBOOT_ON_RADIO_FAIL
+  #ifdef DISPLAY_CLASS
+    if (display_ok) {
+      display.startFrame();
+      display.setCursor(0, 0);
+      display.print("Radio init failed");
+      display.setCursor(0, 12);
+      display.print("Rebooting...");
+      display.endFrame();
+    }
+  #endif
+    // Don't halt forever -- on marginal power (e.g. solar) the init can fail
+    // transiently; reboot so the node recovers once the supply is stable.
+    delay(5000);
+    board.reboot();
+#else
     halt();
+#endif
   }
 
   fast_rng.begin(radio_driver.getRngSeed());
