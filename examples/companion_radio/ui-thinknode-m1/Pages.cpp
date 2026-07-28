@@ -9,24 +9,13 @@
 #include <RTClib.h>   // DateTime for the message read-view timestamp
 #include <qrcode.h>   // ricmoo/QRCode -- Home-screen self-advert QR
 
-#ifndef BATT_MIN_MILLIVOLTS
-  #define BATT_MIN_MILLIVOLTS 3000
-#endif
-#ifndef BATT_MAX_MILLIVOLTS
-  #define BATT_MAX_MILLIVOLTS 4200
-#endif
-
 // ------------------------------------------------------------------ helpers
 static UITask* T(const UIElement& e) { return (UITask*)e.ctx; }
 
 // ----- Home / shared status getters -----
 static const char* battPctText(const UIElement& e) {
   static char b[8];
-  int mv = T(e)->getBattMilliVolts();
-  int pct = (mv - BATT_MIN_MILLIVOLTS) * 100 / (BATT_MAX_MILLIVOLTS - BATT_MIN_MILLIVOLTS);
-  if (pct < 0) pct = 0;
-  if (pct > 100) pct = 100;
-  sprintf(b, "%d%%", pct);
+  sprintf(b, "%d%%", uiBattPercent(T(e)->getBattMilliVolts()));
   return b;
 }
 static const char* battVoltsText(const UIElement& e) {

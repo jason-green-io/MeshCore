@@ -901,20 +901,31 @@ void UITask::loop() {
 #endif
 
 #ifdef AUTO_SHUTDOWN_MILLIVOLTS
+  // Require AUTO_SHUTDOWN_READINGS consecutive low samples ~8s apart before powering off.
+  // A single reading is not enough evidence to end someone's session: a TX burst or an
+  // e-ink refresh sags the rail transiently, and the threshold now sits nearer the cell's
+  // real floor. Meshtastic wants 10 in a row for the same reason (Power.cpp:1065); 3 here,
+  // since our sample is already an average of 16 ADC reads and the cache is 5s.
+  #ifndef AUTO_SHUTDOWN_READINGS
+    #define AUTO_SHUTDOWN_READINGS 3
+  #endif
   if (millis() > next_batt_chck) {
     uint16_t milliVolts = getBattMilliVolts();
-    if (milliVolts > 0 && milliVolts < AUTO_SHUTDOWN_MILLIVOLTS) {
-      if (!board.isExternalPowered()) {
-        if (_display != NULL) {
-          _display->startFrame();
-          if (curr) curr->render(*_display);          // keep the page behind the modal
-          const char* ml[2] = { "Low Battery", "Shutting down..." };
-          drawMsgPopup(*_display, ml, 2);             // as a popup window (title + body)
-          _display->endFrame();
-          if (_display->isEink() == false) { delay(3000); }
-        }
-        shutdown();
+    if (milliVolts > 0 && milliVolts < AUTO_SHUTDOWN_MILLIVOLTS && !board.isExternalPowered()) {
+      low_batt_count++;
+    } else {
+      low_batt_count = 0;   // recovered, or on USB -- start the count over
+    }
+    if (low_batt_count >= AUTO_SHUTDOWN_READINGS) {
+      if (_display != NULL) {
+        _display->startFrame();
+        if (curr) curr->render(*_display);            // keep the page behind the modal
+        const char* ml[2] = { "Low Battery", "Shutting down..." };
+        drawMsgPopup(*_display, ml, 2);               // as a popup window (title + body)
+        _display->endFrame();
+        if (_display->isEink() == false) { delay(3000); }
       }
+      shutdown();
     }
     next_batt_chck = millis() + 8000;
   }

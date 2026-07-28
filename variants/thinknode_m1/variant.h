@@ -22,7 +22,11 @@
 #define PIN_PWR_EN              (12)
 
 #define BATTERY_PIN             (4)
-#define ADC_MULTIPLIER          (4.90F)
+// VBAT divider compensation. 4.90 was here but nothing used it (ThinkNodeM1Board.h had
+// its own 2.0), and it is wrong for this board -- 4.90 would read a full cell as ~1.7V.
+// 2.02 is the value Meshtastic ships for the M1 (variants/nrf52840/ELECROW-ThinkNode-M1),
+// i.e. the nominally-even divider measured slightly off 2.0.
+#define ADC_MULTIPLIER          (2.02F)
 
 #define ADC_RESOLUTION          (14)
 #define BATTERY_SENSE_RES       (12)

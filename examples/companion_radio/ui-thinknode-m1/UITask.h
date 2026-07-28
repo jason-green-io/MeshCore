@@ -45,6 +45,9 @@ class UITask : public AbstractUITask {
   int  _mpop_n = 0;
   int _msgcount;
   unsigned long ui_started_at, next_batt_chck;
+#ifdef AUTO_SHUTDOWN_MILLIVOLTS
+  uint8_t low_batt_count = 0;   // consecutive readings under AUTO_SHUTDOWN_MILLIVOLTS
+#endif
 #ifdef PIN_STATUS_LED
   int led_state = 0;
   int next_led_change = 0;

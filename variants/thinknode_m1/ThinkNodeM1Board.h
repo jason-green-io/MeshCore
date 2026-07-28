@@ -8,7 +8,11 @@
 #define VBAT_MV_PER_LSB   (0.73242188F)   // 3.0V ADC range and 12-bit ADC resolution = 3000mV/4096
 
 #define VBAT_DIVIDER      (0.5F)          // 150K + 150K voltage divider on VBAT
-#define VBAT_DIVIDER_COMP (2.0F)          // Compensation factor for the VBAT divider
+#define VBAT_DIVIDER_COMP ADC_MULTIPLIER  // Compensation factor for the VBAT divider (2.02, see variant.h)
+
+// Average this many ADC reads per call. The single sample this used to take picks up
+// switching noise and TX sag; Meshtastic uses BATTERY_SENSE_SAMPLES 30 on this board.
+#define VBAT_SENSE_SAMPLES 16
 
 #define PIN_VBAT_READ     (4)
 #define REAL_VBAT_MV_PER_LSB (VBAT_DIVIDER_COMP * VBAT_MV_PER_LSB)

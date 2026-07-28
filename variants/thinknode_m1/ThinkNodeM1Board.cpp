@@ -21,16 +21,20 @@ void ThinkNodeM1Board::begin() {
 }
 
 uint16_t ThinkNodeM1Board::getBattMilliVolts() {
-  int adcvalue = 0;
+  uint32_t sum = 0;
 
   analogReference(AR_INTERNAL_3_0);
   analogReadResolution(12);
   delay(10);
 
-  // ADC range is 0..3000mV and resolution is 12-bit (0..4095)
-  adcvalue = analogRead(PIN_VBAT_READ);
+  // ADC range is 0..3000mV and resolution is 12-bit (0..4095). Average several samples:
+  // one raw read swings tens of mV with switching noise, which is enough to move the
+  // displayed percent a step or trip the AUTO_SHUTDOWN_MILLIVOLTS check on a spike.
+  for (int i = 0; i < VBAT_SENSE_SAMPLES; i++) {
+    sum += analogRead(PIN_VBAT_READ);
+  }
   // Convert the raw value to compensated mv, taking the resistor-
   // divider into account (providing the actual LIPO voltage)
-  return (uint16_t)((float)adcvalue * REAL_VBAT_MV_PER_LSB);
+  return (uint16_t)(((float)sum / VBAT_SENSE_SAMPLES) * REAL_VBAT_MV_PER_LSB);
 }
 #endif

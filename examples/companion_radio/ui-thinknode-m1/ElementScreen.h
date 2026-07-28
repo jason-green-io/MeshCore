@@ -12,6 +12,11 @@ class UITask;
 void uiFormatClock(NodePrefs* p, uint32_t epoch, char* out, size_t n);     // "14:32" / "2:32p"
 void uiFormatDateTime(NodePrefs* p, uint32_t epoch, char* out, size_t n);  // "06/22 14:32"
 
+// Battery state-of-charge from the pack voltage, 0..100. Shared by the status-bar
+// gauge glyph and the Stats page readout so they can never disagree. See
+// ElementScreen.cpp for the curve; 0% means "at the auto-shutdown cutoff".
+int uiBattPercent(uint16_t mv);
+
 // Status-bar glyphs (8 x ES_ICON_H, MSB-first), shared so the Help screen can
 // draw the same icons it explains.
 extern const int ES_ICON_H;

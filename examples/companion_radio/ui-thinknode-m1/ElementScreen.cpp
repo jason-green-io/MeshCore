@@ -31,12 +31,61 @@ void uiFormatDateTime(NodePrefs* p, uint32_t epoch, char* out, size_t n) {
   snprintf(out, n, "%02d/%02d %s", dt.month(), dt.day(), t);   // mm/dd HH:MM (compact)
 }
 
+// ---- battery state-of-charge ----
+// The M1 carries a single-cell Li-ion, whose discharge curve is anything but linear: it
+// sits between 4.0V and 3.6V for roughly 80% of its capacity and then falls off a cliff.
+// A straight (mv - min) / (max - min) ramp therefore reads about half-full just as the
+// cell is about to quit, so interpolate an open-circuit-voltage table instead.
+//
+// The table is the one Meshtastic runs on this board -- its default 1S OCV_ARRAY
+// (src/Power.h), which the ELECROW-ThinkNode-M1 variant does not override -- so the
+// readings here line up with a Meshtastic M1 sitting next to it. 11 points, each one 10%
+// of capacity apart, descending.
+//
+// Meshtastic's table bottoms out at 3100mV, but this firmware powers the board off at
+// AUTO_SHUTDOWN_MILLIVOLTS (3200), where their curve still says 5%. So the raw table
+// percentage is rescaled to put 0% at our cutoff: below it there is nothing reachable
+// left, and "0%" should mean "about to shut down" rather than leaving the gauge stuck a
+// step off the bottom. Everything above the cutoff keeps the table's shape.
+//
+// Note that on USB the ADC sees the charger rail, so this pins at 100% while charging;
+// the ⚡ in the status cluster is what tells you the reading isn't a state of charge.
+#ifndef BATT_OCV_ARRAY
+  #define BATT_OCV_ARRAY 4190, 4050, 3990, 3890, 3800, 3720, 3630, 3530, 3420, 3300, 3100
+#endif
 #ifndef BATT_MIN_MILLIVOLTS
-  #define BATT_MIN_MILLIVOLTS 3000
+  #ifdef AUTO_SHUTDOWN_MILLIVOLTS
+    #define BATT_MIN_MILLIVOLTS AUTO_SHUTDOWN_MILLIVOLTS
+  #else
+    #define BATT_MIN_MILLIVOLTS 3300
+  #endif
 #endif
-#ifndef BATT_MAX_MILLIVOLTS
-  #define BATT_MAX_MILLIVOLTS 4200
-#endif
+
+// Raw table SOC in tenths of a percent, descending table, no cutoff rescaling.
+static int battRawSocTenths(int mv) {
+  static const uint16_t ocv[] = { BATT_OCV_ARRAY };
+  const int n = sizeof(ocv) / sizeof(ocv[0]);
+  const int step = 1000 / (n - 1);            // tenths of a percent per segment
+
+  if (mv >= (int)ocv[0]) return 1000;
+  if (mv <= (int)ocv[n - 1]) return 0;
+  for (int i = 1; i < n; i++) {
+    if (mv >= (int)ocv[i]) {                  // between ocv[i] (lower) and ocv[i-1]
+      int span = (int)ocv[i - 1] - (int)ocv[i];
+      return (n - 1 - i) * step + (mv - (int)ocv[i]) * step / span;
+    }
+  }
+  return 0;
+}
+
+int uiBattPercent(uint16_t mv) {
+  int soc = battRawSocTenths((int)mv);
+  int cut = battRawSocTenths(BATT_MIN_MILLIVOLTS);   // 50 tenths (5%) at the 3200 cutoff
+  if (soc <= cut) return 0;
+  if (cut >= 1000) return 100;                       // absurd cutoff override; don't divide by 0
+  int pct = (soc - cut) * 100 / (1000 - cut);
+  return pct > 100 ? 100 : pct;
+}
 
 // 8x9 status glyphs, sized to the size-1 font cap height so they read as the same
 // height as the title text. Bit 0x80 = leftmost pixel (MSB-first, matching drawXbm).
@@ -210,10 +259,7 @@ static void ruleRun(DisplayDriver& d, int from, int to, int y) {
 
 // Battery level as a single Block-Elements glyph (▁..█): a one-char fuel gauge.
 static void batteryGlyph(UITask* task, char out[4]) {
-  uint16_t mv = task->getBattMilliVolts();
-  int pct = ((int)mv - BATT_MIN_MILLIVOLTS) * 100 / (BATT_MAX_MILLIVOLTS - BATT_MIN_MILLIVOLTS);
-  if (pct < 0) pct = 0;
-  if (pct > 100) pct = 100;
+  int pct = uiBattPercent(task->getBattMilliVolts());
   int level = (pct * 8 + 50) / 100;
   if (level < 1) level = 1;
   if (level > 8) level = 8;
